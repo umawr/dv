@@ -81,64 +81,78 @@ unsigned char * read_ttf(FILE *font_file)
 int print_img(unsigned char *font_data)
 {
     stbtt_fontinfo font;
-    // overhere it defines font as a struct (data type), "stbtt_fontinfo" is a custom struct data type
     stbtt_InitFont(&font, font_data, stbtt_GetFontOffsetForIndex(font_data, 0));
-    //(address of the empty font info struct, pointer to the font file, finds the offset of the font (font file pointer, 0th (1st) font of that font file))
 
-    // width of A bitmap, height of bitmap A, horizontal and vertical offset of the glyph relative to its origin
-    char rack[] = {'a', 'b', 'c'};
-    int number_of_char = sizeof(rack)/sizeof(char);
-    printf("No. of letters %d\n", number_of_char);
-    
-    // CHANGED: canvas size now has its own variables that nothing else overwrites
-    int canvas_width  = number_of_char * 300;
+    char letters[] = "ozymandias";
+    int letter_count = strlen(letters);
+
+    int canvas_width  = 900; // final image size
     int canvas_height = 300;
-    
-    // CHANGED: separate variables to receive the glyph's size
-    int glyph_w, glyph_h;
-    int x_offset, y_offset;
-    
-    unsigned char *canvas = malloc(canvas_width * canvas_height);
-    for (int i = 0; i < canvas_width * canvas_height; i++)
+    int cell_width    = canvas_width / letter_count; // width of each letter box
+    int cell_height   = canvas_height; // height of each letter box
+
+    unsigned char *canvas = malloc(canvas_width * canvas_height); // white bg image
+    for (int i = 0; i < canvas_width * \ canvas_height; i++)
         canvas[i] = 255;
-    
-    unsigned char *bitmap;
-    for (int g = 0; g < number_of_char; g++)
+
+    float shared_scale  = 1e9f;
+    int   lowest_point  = 1000000000;
+    int   highest_point = -1000000000;
+
+    for (int letter_index = 0; letter_index < letter_count; letter_index++)
     {
-        bitmap = stbtt_GetCodepointBitmap(
-            &font,
-            0,
-            stbtt_ScaleForPixelHeight(&font, 200),
-            rack[g],
-            &glyph_w,      // CHANGED: was &width
-            &glyph_h,      // CHANGED: was &height
-            &x_offset,
-            &y_offset
-        );
-    
-        // (copying the glyph into the canvas would go here, using glyph_w / glyph_h)
-    
-        // CHANGED: uses the canvas dimensions, and the stride is the canvas width
-        stbi_write_png("output.png", canvas_width, canvas_height, 1, canvas, canvas_width);
-    
-        stbtt_FreeBitmap(bitmap, NULL);   // ADDED: bitmap was leaking each iteration
+        int box_left, box_bottom, box_right, box_top;//left, bottom, right, top edges of the current letter's box in font units
+        stbtt_GetCodepointBox(&font, letters[letter_index],
+                              &box_left, &box_bottom, &box_right, &box_top);
+
+        // biggest multipier at which this letter fits the cell width and height with 10% margin
+        float scale_to_fit_width  = (cell_width  * 0.9f) / (box_right - box_left);
+        float scale_to_fit_height = (cell_height * 0.9f) / (box_top - box_bottom);
+        float scale_for_this_letter = // smallest of the above two 
+            (scale_to_fit_width < scale_to_fit_height) ? scale_to_fit_width : scale_to_fit_height;
+
+        if (scale_for_this_letter < shared_scale) shared_scale = scale_for_this_letter; // ?? no idea
+
+        if (box_bottom < lowest_point)  lowest_point  = box_bottom; 
+        if (box_top    > highest_point) highest_point = box_top;
     }
+
+    float row_height = (highest_point - lowest_point) * shared_scale; // total pixel height from the lowest to the highest point of the row
+    int   baseline_row = (int)((canvas_height - row_height) / 2 + highest_point * shared_scale);
+
+    for (int letter_index = 0; letter_index < letter_count; letter_index++)
+    {
+        int glyph_width, glyph_height, glyph_x_offset, glyph_y_offset;
+        unsigned char *glyph_pixels = stbtt_GetCodepointBitmap(
+            &font, shared_scale, shared_scale, letters[letter_index],
+            &glyph_width, &glyph_height, &glyph_x_offset, &glyph_y_offset);
+
+        int paste_left = letter_index * cell_width + (cell_width - glyph_width) / 2;
+        int paste_top  = baseline_row + glyph_y_offset;
+
+        for (int glyph_row = 0; glyph_row < glyph_height; glyph_row++)
+            for (int glyph_col = 0; glyph_col < glyph_width; glyph_col++)
+            {
+                int canvas_col = paste_left + glyph_col;
+                int canvas_row = paste_top  + glyph_row;
+
+                if (canvas_col < 0 || canvas_col >= canvas_width ||
+                    canvas_row < 0 || canvas_row >= canvas_height)
+                    continue;
+
+                canvas[canvas_row * canvas_width + canvas_col] =
+                    255 - glyph_pixels[glyph_row * glyph_width + glyph_col];
+            }
+
+        stbtt_FreeBitmap(glyph_pixels, NULL);
+    }
+
+    if (!stbi_write_png("output.png", canvas_width, canvas_height, 1, canvas, canvas_width))
+        printf("PNG write FAILED\n");
+    else
+        printf("Saved output.png (%d x %d)\n", canvas_width, canvas_height);
+
     free(canvas);
-    printf("%d\n", *(bitmap + 10000));
-     
-    stbtt_FreeBitmap(bitmap, NULL);
     free(font_data);
-    printf("Saved letter_A.png (%d x %d)\n", canvas_width, canvas_height);
     return 0;
 }
-
-     // free(rgb);
-     // stbi_write_png("letter_A.png", width, height, 3, rgb, width * 3);
-     // unsigned char *rgb = malloc(width * height * 3);
-     // // increase channels to 3
-     // for (int i = 0; i < width * height; i++)
-     // {
-     //     rgb[i * 3]     = bitmap[i]; // Red
-     //     rgb[i * 3 + 1] = bitmap[i]; // Green
-     //     rgb[i * 3 + 2] = bitmap[i]; // Blue
-     // }
